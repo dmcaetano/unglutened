@@ -7,7 +7,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/test_buddy_contract.js test/test_buddy_connect.js test/test_functions_catchall.mjs && node test/test_buddy_hub_links.js && node test/test_openrouter_key_resolver.js",
+    "test": "node --test test/test_buddy_contract.js test/test_buddy_connect.js test/test_functions_catchall.mjs test/test_followup_chat.mjs && node test/test_buddy_hub_links.js && node test/test_openrouter_key_resolver.js",
     "cf:deploy": "wrangler pages deploy public --project-name unglutened --branch main",
     "cf:tail": "wrangler pages deployment tail --project-name unglutened"
   },
