@@ -526,3 +526,11 @@ input:focus, textarea:focus, select:focus {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
 }
+
+/* Web search: sources under an answer, and the "not saved yet" card */
+.msg .sources { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.msg .sources-h { font-weight: 600; color: var(--muted); }
+.msg .sources a { color: var(--accent); overflow-wrap: anywhere; }
+.msg.proposal { align-self: flex-start; background: var(--surface); border: 1px dashed var(--accent); color: var(--ink); }
+.proposal-t { font-weight: 600; margin-bottom: 8px; }
+.proposal-row { display: flex; gap: 8px; flex-wrap: wrap; }

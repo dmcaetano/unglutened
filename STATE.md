@@ -212,3 +212,12 @@ was timing out when it slept. Cloudflare Workers/Pages never sleep.
 
 - [ ] **15 open rows (5 high)** for this project in the Playbook ledger: `Dropbox\Obsidian\Work\wiki\playbook\LEDGER.md` (filter by project name). Pages: auth-identity, chat-agent, data-layer, deploy-release, llm-hosted, project-hygiene, security-abuse, testing-qa, ui-ux-pwa. Do the high rows first when working here; mark each row `done vX.Y.Z (date)` in the ledger.
 <!-- playbook-retrofit:end -->
+
+
+## 2026-12-26 — Web search in chat (v1.5.1 "Superman") — local commit only, NOT deployed
+- Why: the Google Gemini key has no credit (402); OpenRouter web search with the key the app already has (3-6 s, ~0.005 USD/search, citations).
+- Cloudflare path only (`functions/`): new `functions/_lib/search.js` (sanitizer, source cleaner, OpenRouter call, bare `fetch`), `chatAgent.js` (`web_search` tool, one per message, writes after web text become cards, `confirmProposal`), `store.js` (switch, daily slot, sources with messages), `db.js` (additive migration: `users.web_search_enabled`, `chat_messages.sources`, table `web_searches`), catch-all (`/api/chat/confirm`, `/api/prefs`, NDJSON "searching" status on `/api/chat`). The Express copy (`lib/`, `routes/`, Render) is untouched.
+- UI: sources under the answer, "Searching the web…" state, Save / Not now / Undo card, Settings row "Web search in chat". SW cache v8. UI is English only today (no language switcher), so the new strings are English; the model answers in the user's language.
+- Switch row in `FEATURES.md`. Limit 15/user/day (UTC). Env: optional `WEB_SEARCH_ENABLED=off` kills it globally. No new secret (uses `OPENROUTER_API_KEY`).
+- Tests: `npm test` (+ `test/test_web_search.mjs`, 17 tests). Live check with the real model: `OPENROUTER_KEY_FILE=<file> node scripts/live-search-check.mjs` (no DB).
+- Known gaps: the app has no allergy profile today, so "a confirmed allergy reaches every plan" has nothing to attach to; what the chat can save is meals and gut entries, and a confirmed card is a normal entry. A card that is not tapped is not stored (the reply text says it is waiting). Add the app-graph row when the unification (React/Vite) lands: there is no in-app guide/graph yet, the chat welcome text, the chat prompt and Settings describe the feature.

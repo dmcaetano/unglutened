@@ -1014,9 +1014,54 @@
     'What seems to correlate with bloating?'
   ];
 
-  function addChatBubble(role, content) {
+  function addChatBubble(role, content, sources) {
     const scroll = $('#chatScroll');
-    scroll.appendChild(el('div', { class: 'msg ' + (role === 'user' ? 'user' : 'assistant'), text: content }));
+    const bubble = el('div', { class: 'msg ' + (role === 'user' ? 'user' : 'assistant'), text: content });
+    // Sources under the answer: title + link, https only, at most 4 (also re-checked here).
+    const list = (role === 'assistant' && Array.isArray(sources) ? sources : []).filter((x) => x && typeof x.url === 'string' && /^https:\/\//i.test(x.url) && x.title).slice(0, 4);
+    if (list.length) {
+      const box = el('div', { class: 'sources' }, [el('div', { class: 'sources-h', text: 'Sources' })]);
+      list.forEach((x) => box.appendChild(el('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer nofollow', text: String(x.title).slice(0, 80) })));
+      bubble.appendChild(box);
+    }
+    scroll.appendChild(bubble);
+    scrollChatToEnd();
+  }
+  // A change the chat prepared while web text was in the conversation: one tap saves it, Undo after.
+  function addProposalCard(p) {
+    const scroll = $('#chatScroll');
+    const card = el('div', { class: 'msg proposal' });
+    card.appendChild(el('div', { class: 'proposal-t', text: 'Not saved yet: ' + p.summary }));
+    const row = el('div', { class: 'proposal-row' });
+    const save = el('button', { class: 'btn', type: 'button', text: 'Save' });
+    const skip = el('button', { class: 'btn ghost', type: 'button', text: 'Not now' });
+    skip.addEventListener('click', () => card.remove());
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      try {
+        const out = await api('/api/chat/confirm', { method: 'POST', body: { tool: p.tool, args: p.args } });
+        card.innerHTML = '';
+        card.appendChild(el('div', { class: 'proposal-t', text: '✓ Saved: ' + p.summary }));
+        const a = out && out.action;
+        if (a && a.id != null && (a.type === 'add_meal' || a.type === 'add_symptom')) {
+          const undo = el('button', { class: 'btn ghost', type: 'button', text: 'Undo' });
+          undo.addEventListener('click', async () => {
+            undo.disabled = true;
+            try {
+              await api((a.type === 'add_meal' ? '/api/meals/' : '/api/symptoms/') + a.id, { method: 'DELETE' });
+              card.innerHTML = '';
+              card.appendChild(el('div', { class: 'proposal-t', text: 'Undone: ' + p.summary }));
+              loadHistory(); loadInsights(); refreshSettingsStats();
+            } catch (err) { undo.disabled = false; toast(err.message, 'error'); }
+          });
+          card.appendChild(undo);
+        }
+        loadHistory(); loadInsights(); refreshSettingsStats();
+      } catch (err) { save.disabled = false; toast(err.message, 'error'); }
+    });
+    row.appendChild(save); row.appendChild(skip);
+    card.appendChild(row);
+    scroll.appendChild(card);
     scrollChatToEnd();
   }
   function addSystemNote(text) {
@@ -1044,9 +1089,9 @@
       const scroll = $('#chatScroll');
       scroll.innerHTML = '';
       if (!state.chatHistory.length) {
-        addChatBubble('assistant', 'Hi! I can answer questions about your meals and gut symptoms, and I can add, edit, or delete entries when you ask. Try one of the suggestions below.');
+        addChatBubble('assistant', 'Hi! I can answer questions about your meals and gut symptoms, add, edit, or delete entries, and search the web for public facts such as the ingredients of a product (it shows the sources; always check the label). Try one of the suggestions below.');
       } else {
-        state.chatHistory.forEach((m) => addChatBubble(m.role, m.content));
+        state.chatHistory.forEach((m) => addChatBubble(m.role, m.content, m.sources));
       }
     } catch (e) {
       // leave the default greeting if history fails to load
@@ -1056,19 +1101,58 @@
     }
   }
 
+  // POST /api/chat asking for NDJSON: a {status:"searching"} line arrives while the web search runs, then {done}.
+  async function chatRequest(message, history, onSearching) {
+    const res = await fetch('/api/chat', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/x-ndjson' },
+      body: JSON.stringify({ message: message, history: history })
+    });
+    if (res.status === 401) { showLogin(); throw new Error('auth required'); }
+    const ct = res.headers.get('content-type') || '';
+    if (ct.indexOf('application/x-ndjson') === -1 || !res.body) {
+      let d = null; try { d = await res.json(); } catch (e) { d = null; }
+      if (!res.ok) throw new Error((d && d.error) || ('Request failed (' + res.status + ')'));
+      return d;
+    }
+    const reader = res.body.getReader(); const dec = new TextDecoder();
+    let buf = ''; let done = null;
+    const handle = (line) => {
+      if (!line.trim()) return;
+      let o; try { o = JSON.parse(line); } catch (e) { return; }
+      if (o.status === 'searching') onSearching();
+      else if (o.done) done = o.done;
+      else if (o.error) throw new Error(o.error);
+    };
+    for (;;) {
+      const r = await reader.read();
+      if (r.done) break;
+      buf += dec.decode(r.value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) { handle(buf.slice(0, i)); buf = buf.slice(i + 1); }
+    }
+    handle(buf);
+    if (!done) throw new Error('No answer received');
+    return done;
+  }
+
   async function sendChat(message) {
     addChatBubble('user', message);
     state.chatHistory.push({ role: 'user', content: message });
     const scroll = $('#chatScroll');
-    const thinking = el('div', { class: 'msg assistant' }, [el('span', { class: 'spinner', style: 'display:inline-block;vertical-align:middle' })]);
+    const thinking = el('div', { class: 'msg assistant' }, [el('span', { class: 'spinner', style: 'display:inline-block;vertical-align:middle' }), el('span', { class: 'thinking-label', style: 'margin-left:8px;color:var(--muted)' })]);
     scroll.appendChild(thinking); scrollChatToEnd();
 
     try {
-      const data = await api('/api/chat', { method: 'POST', body: { message: message, history: state.chatHistory.slice(0, -1) } });
+      const data = await chatRequest(message, state.chatHistory.slice(0, -1), () => {
+        const label = thinking.querySelector('.thinking-label');
+        if (label) label.textContent = 'Searching the web…';
+      });
       scroll.removeChild(thinking);
       const reply = (data && data.reply) || '…';
-      addChatBubble('assistant', reply);
+      addChatBubble('assistant', reply, data && data.sources);
       state.chatHistory = (data && data.history) || state.chatHistory.concat([{ role: 'assistant', content: reply }]);
+      ((data && data.proposals) || []).forEach(addProposalCard);
 
       const actions = (data && data.actions) || [];
       if (actions.length) {
@@ -1098,7 +1182,7 @@
   // ===========================================================================
   // SETTINGS SHEET
   // ===========================================================================
-  function openSettings() { $('#settingsBackdrop').classList.add('open'); $('#settingsSheet').classList.add('open'); refreshSettingsStats(); }
+  function openSettings() { $('#settingsBackdrop').classList.add('open'); $('#settingsSheet').classList.add('open'); refreshSettingsStats(); loadWebSearchPref(); }
   function closeSettings() { $('#settingsBackdrop').classList.remove('open'); $('#settingsSheet').classList.remove('open'); }
 
   async function refreshSettingsStats() {
@@ -1112,7 +1196,22 @@
     } catch (e) { /* ignore */ }
   }
 
+  async function loadWebSearchPref() {
+    const box = $('#webSearchToggle');
+    if (!box) return;
+    try {
+      const p = await api('/api/prefs');
+      box.checked = !!(p && p.web_search);
+      box.disabled = !(p && p.available);
+    } catch (e) { /* signed out or offline: leave as is */ }
+  }
+
   function initSettings() {
+    const ws = $('#webSearchToggle');
+    if (ws) ws.addEventListener('change', async () => {
+      try { await api('/api/prefs', { method: 'PUT', body: { web_search: ws.checked } }); toast(ws.checked ? 'Web search on' : 'Web search off', 'ok'); }
+      catch (err) { ws.checked = !ws.checked; toast(err.message, 'error'); }
+    });
     $('#openSettings').addEventListener('click', openSettings);
     $('#closeSettings').addEventListener('click', closeSettings);
     $('#settingsBackdrop').addEventListener('click', closeSettings);

@@ -301,16 +301,53 @@ export async function deleteSymptom(env, userId, id) {
 // Chat
 // ---------------------------------------------------------------------------
 
-export async function saveChat(env, userId, role, content) {
+export async function saveChat(env, userId, role, content, sources) {
   const t = T(env);
-  await q(env, `INSERT INTO ${t.chat} (user_id, role, content) VALUES ($1, $2, $3)`, [userId, role, content]);
+  const src = Array.isArray(sources) && sources.length ? JSON.stringify(sources) : null;
+  await q(env, `INSERT INTO ${t.chat} (user_id, role, content, sources) VALUES ($1, $2, $3, $4::jsonb)`, [userId, role, content, src]);
 }
 
 export async function getChatHistory(env, userId, limit = 50) {
   const t = T(env);
   const lim = Math.max(1, parseInt(limit, 10) || 50);
-  const rows = await q(env, `SELECT role, content FROM ${t.chat} WHERE user_id = $1 ORDER BY id DESC LIMIT $2`, [userId, lim]);
-  return rows.reverse().map((r) => ({ role: r.role, content: r.content }));
+  const rows = await q(env, `SELECT role, content, sources FROM ${t.chat} WHERE user_id = $1 ORDER BY id DESC LIMIT $2`, [userId, lim]);
+  return rows.reverse().map((r) => {
+    const m = { role: r.role, content: r.content };
+    const src = typeof r.sources === 'string' ? safeJson(r.sources) : r.sources;
+    if (Array.isArray(src) && src.length) m.sources = src;
+    return m;
+  });
+}
+
+function safeJson(s) { try { return JSON.parse(s); } catch (_) { return null; } }
+
+// ---------------------------------------------------------------------------
+// Web search: per-user switch + daily limit (kept in the database so the user cannot reset it)
+// ---------------------------------------------------------------------------
+
+export async function getWebSearchEnabled(env, userId) {
+  const t = T(env);
+  const rows = await q(env, `SELECT web_search_enabled FROM ${t.users} WHERE id = $1`, [userId]);
+  return rows.length ? rows[0].web_search_enabled !== false : false;
+}
+
+export async function setWebSearchEnabled(env, userId, enabled) {
+  const t = T(env);
+  await q(env, `UPDATE ${t.users} SET web_search_enabled = $2 WHERE id = $1`, [userId, !!enabled]);
+  return !!enabled;
+}
+
+/** Atomically take one of today's (UTC) search slots. -> {ok, used, limit}. Only counts while below the limit. */
+export async function takeWebSearchSlot(env, userId, limit = 15) {
+  const t = T(env);
+  const rows = await q(
+    env,
+    `INSERT INTO ${t.webSearches} (user_id, day, n) VALUES ($1, (now() AT TIME ZONE 'UTC')::date, 1)
+     ON CONFLICT (user_id, day) DO UPDATE SET n = ${t.webSearches}.n + 1 WHERE ${t.webSearches}.n < $2
+     RETURNING n`,
+    [userId, limit],
+  );
+  return rows.length ? { ok: true, used: Number(rows[0].n), limit } : { ok: false, used: limit, limit };
 }
 
 export async function clearChat(env, userId) {

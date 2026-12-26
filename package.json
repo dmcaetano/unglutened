@@ -1,13 +1,13 @@
 {
   "name": "unglutened",
-  "version": "1.1.8",
+  "version": "1.5.1",
   "private": true,
   "description": "UnGlutened — personal food/gut-health correlation tracker with AI chatbot",
   "type": "commonjs",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/test_buddy_contract.js test/test_buddy_connect.js test/test_functions_catchall.mjs test/test_followup_chat.mjs && node test/test_buddy_hub_links.js && node test/test_openrouter_key_resolver.js",
+    "test": "node --test test/test_buddy_contract.js test/test_buddy_connect.js test/test_functions_catchall.mjs test/test_followup_chat.mjs test/test_web_search.mjs && node test/test_buddy_hub_links.js && node test/test_openrouter_key_resolver.js",
     "cf:deploy": "wrangler pages deploy public --project-name unglutened --branch main",
     "cf:tail": "wrangler pages deployment tail --project-name unglutened"
   },

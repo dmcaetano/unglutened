@@ -44,6 +44,7 @@ export function T(env) {
     connectSeen: `${S}.omni_connect_seen`,
     connectFail: `${S}.omni_connect_fail`,
     loginFail: `${S}.omni_login_fail`,
+    webSearches: `${S}.web_searches`,
   };
 }
 
@@ -142,6 +143,18 @@ export function migrate(env) {
     await rawQ(env, `CREATE INDEX IF NOT EXISTS meals_user_idx ON ${t.meals} (user_id)`);
     await rawQ(env, `CREATE INDEX IF NOT EXISTS symptoms_user_idx ON ${t.symptoms} (user_id)`);
     await rawQ(env, `CREATE INDEX IF NOT EXISTS chat_messages_user_idx ON ${t.chat} (user_id)`);
+
+    // Web search (v1.5.1): per-user switch, sources stored with the message, daily counter (server-side limit).
+    await rawQ(env, `ALTER TABLE ${t.users} ADD COLUMN IF NOT EXISTS web_search_enabled BOOLEAN NOT NULL DEFAULT true`);
+    await rawQ(env, `ALTER TABLE ${t.chat} ADD COLUMN IF NOT EXISTS sources JSONB`);
+    await rawQ(env, `
+      CREATE TABLE IF NOT EXISTS ${t.webSearches} (
+        user_id BIGINT NOT NULL,
+        day DATE NOT NULL,
+        n INT NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, day)
+      )
+    `);
 
     await rawQ(env, `
       CREATE TABLE IF NOT EXISTS ${t.omniLinks} (

@@ -8,7 +8,7 @@ import * as store from '../_lib/store.js';
 import * as vision from '../_lib/vision.js';
 import * as correlate from '../_lib/correlate.js';
 import * as report from '../_lib/report.js';
-import { runChat } from '../_lib/chatAgent.js';
+import { runChat, confirmProposal } from '../_lib/chatAgent.js';
 import { handleBuddy } from '../_lib/buddyContract.js';
 import { scheduleSync } from '../_lib/buddyHub.js';
 import pkg from '../../version.json' with { type: 'json' };
@@ -433,10 +433,60 @@ export async function onRequest(context) {
         const message = body.message;
         if (message == null || String(message).trim() === '') return json({ error: 'message is required' }, { status: 400 });
         const history = Array.isArray(body.history) ? body.history : [];
+        const payload = (r) => ({ reply: r.reply, actions: r.actions, history: r.history, sources: r.sources || [], proposals: r.proposals || [] });
+        // A client that asks for NDJSON gets a "searching" status line while the web search runs, then the answer.
+        if ((request.headers.get('Accept') || '').includes('application/x-ndjson')) {
+          const enc = new TextEncoder();
+          const stream = new ReadableStream({
+            async start(controller) {
+              const send = (o) => controller.enqueue(enc.encode(JSON.stringify(o) + '\n'));
+              try {
+                const result = await runChat(env, { userId, message: String(message), history, onStatus: (status) => send({ status }) });
+                send({ done: payload(result) });
+              } catch (e) {
+                send({ error: (e && e.message) || 'chat failed' });
+              }
+              controller.close();
+            },
+          });
+          return new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' } });
+        }
         const result = await runChat(env, { userId, message: String(message), history });
-        return json({ reply: result.reply, actions: result.actions, history: result.history });
+        return json(payload(result));
       } catch (e) {
         return json({ error: (e && e.message) || 'chat failed' }, { status: 500 });
+      }
+    }
+
+    // The user tapped Save on a card the chat proposed (web text was in the conversation, so nothing was saved yet).
+    if (path === '/chat/confirm' && method === 'POST') {
+      try {
+        const body = await readJsonBody(request);
+        const out = await confirmProposal(env, userId, String(body.tool || ''), body.args);
+        if (!out.ok) return json({ error: out.error || 'could not save' }, { status: 400 });
+        syncAfter();
+        return json(out);
+      } catch (e) {
+        return json({ error: (e && e.message) || 'confirm failed' }, { status: 500 });
+      }
+    }
+
+    // The per-user switch for chat web search (Settings > Web search).
+    if (path === '/prefs' && method === 'GET') {
+      try {
+        const globalOn = String(env.WEB_SEARCH_ENABLED || 'on').toLowerCase() !== 'off';
+        return json({ web_search: globalOn && (await store.getWebSearchEnabled(env, userId)), available: globalOn });
+      } catch (e) {
+        return json(errBody(e), { status: 500 });
+      }
+    }
+    if (path === '/prefs' && method === 'PUT') {
+      try {
+        const body = await readJsonBody(request);
+        if (typeof body.web_search !== 'boolean') return json({ error: 'web_search must be true or false' }, { status: 400 });
+        return json({ web_search: await store.setWebSearchEnabled(env, userId, body.web_search) });
+      } catch (e) {
+        return json(errBody(e), { status: 500 });
       }
     }
 
